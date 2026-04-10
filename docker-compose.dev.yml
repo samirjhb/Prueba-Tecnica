@@ -1,0 +1,153 @@
+# =========================================
+# DOCKER COMPOSE PARA DESARROLLO
+# Configuración optimizada para desarrollo local
+# =========================================
+
+version: '3.8'
+
+services:
+  # PostgreSQL Database para desarrollo
+  postgres:
+    image: postgres:15-alpine
+    container_name: taskapi_postgres_dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: taskuser
+      POSTGRES_PASSWORD: taskpass
+      POSTGRES_DB: taskmanagement
+    volumes:
+      - postgres_dev_data:/var/lib/postgresql/data
+      - ./scripts/init-dev.sql:/docker-entrypoint-initdb.d/init-dev.sql:ro
+    ports:
+      - "5432:5432"
+    networks:
+      - taskapi_dev_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taskuser -d taskmanagement"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache para desarrollo
+  redis:
+    image: redis:7.2-alpine
+    container_name: taskapi_redis_dev
+    restart: unless-stopped
+    command: redis-server --appendonly yes --replica-read-only no
+    volumes:
+      - redis_dev_data:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - taskapi_dev_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # NestJS API para desarrollo con hot reload
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: development
+    container_name: taskapi_nestjs_dev
+    restart: unless-stopped
+    environment:
+      # Configuración de aplicación
+      NODE_ENV: development
+      PORT: 3001
+
+      # Base de datos PostgreSQL
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USERNAME: taskuser
+      DB_PASSWORD: taskpass
+      DB_DATABASE: taskmanagement
+
+      # Redis Cache
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+
+      # JWT Authentication
+      JWT_SECRET: dev-super-secret-jwt-key-for-development-only
+      JWT_EXPIRES_IN: 1d
+
+      # Cache TTL Development
+      CACHE_TTL_INDIVIDUAL_TASK: 3600
+      CACHE_TTL_TASK_LIST: 1800
+      CACHE_TTL_STATS: 900
+
+      # Logging Development
+      LOG_LEVEL: debug
+    # Para Windows Docker: usar bind mount específico
+    volumes:
+      - type: bind
+        source: ./src
+        target: /usr/src/app/src
+        consistency: cached
+      - type: volume
+        source: node_modules_cache
+        target: /usr/src/app/node_modules
+      - type: tmpfs
+        target: /usr/src/app/dist
+    ports:
+      - "3001:3001"      # API Port
+      - "9229:9229"      # Debug Port para VS Code
+    networks:
+      - taskapi_dev_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: npm run start:dev
+    stdin_open: true
+    tty: true
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.api.rule=Host(`localhost`)"
+
+  # Adminer - Interface web para PostgreSQL (opcional)
+  adminer:
+    image: adminer:4.8.1
+    container_name: taskapi_adminer_dev
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    networks:
+      - taskapi_dev_network
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    depends_on:
+      - postgres
+
+  # Redis Commander - Interface web para Redis (opcional)
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: taskapi_redis_commander_dev
+    restart: unless-stopped
+    environment:
+      REDIS_HOSTS: local:redis:6379
+    ports:
+      - "8081:8081"
+    networks:
+      - taskapi_dev_network
+    depends_on:
+      - redis
+
+volumes:
+  postgres_dev_data:
+    driver: local
+  redis_dev_data:
+    driver: local
+  dist_volume:
+    driver: local
+  node_modules_cache:
+    driver: local
+
+networks:
+  taskapi_dev_network:
+    driver: bridge
+    name: taskapi_dev_network
